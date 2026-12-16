@@ -3,8 +3,9 @@
   PUBLIC '-//W3C//DTD SVG 1.0//EN'
   'http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd'>
 <svg width="455" height="218" preserveAspectRatio="xMinYMin meet" viewBox="0 0 455 218" xmlns="http://www.w3.org/2000/svg" version="1.0" fill-rule="evenodd" xmlns:xlink="http://www.w3.org/1999/xlink">
-	<title>...</title>
-	<desc>...</desc>
+	<title>Qwen 9B Selective RAG accuracy and cost trade-off</title>
+	<desc>The learned gate preserves measured accuracy relative to Always RAG while reducing retrieval invocation, harmful switches, and estimated sequential latency.</desc>
+	<rect x="0" y="0" width="455" height="218" fill="#ffffff"/>
 	<clipPath id="clip">
 		<rect x="0" y="0" width="455" height="218"/>
 	</clipPath>

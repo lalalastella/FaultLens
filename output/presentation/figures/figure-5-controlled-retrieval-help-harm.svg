@@ -3,8 +3,9 @@
   PUBLIC '-//W3C//DTD SVG 1.0//EN'
   'http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd'>
 <svg width="455" height="206" preserveAspectRatio="xMinYMin meet" viewBox="0 0 455 206" xmlns="http://www.w3.org/2000/svg" version="1.0" fill-rule="evenodd" xmlns:xlink="http://www.w3.org/1999/xlink">
-	<title>...</title>
-	<desc>...</desc>
+	<title>Controlled retrieval: relevant context helps and distractors can hurt</title>
+	<desc>Accuracy of Qwen 2B and Qwen 9B across no-retrieval, natural, Gold, hard-distractor, and mixed retrieval conditions on 32 held-out scenarios.</desc>
+	<rect x="0" y="0" width="455" height="206" fill="#ffffff"/>
 	<clipPath id="clip">
 		<rect x="0" y="0" width="455" height="206"/>
 	</clipPath>

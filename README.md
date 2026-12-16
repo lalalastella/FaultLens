@@ -1,137 +1,170 @@
-# Cost-Aware Active Failure Diagnosis
+# FaultLens: Cost-Aware Active Failure Diagnosis with Selective RAG
 
-CS 175 Group 8 research project for root-cause classification, retrieval-augmented
-diagnosis, and cost-aware diagnostic action selection over synthetic software
-incidents.
+FaultLens is an academic AI research system for diagnosing software failures under
+limited evidence and nonuniform investigation costs. It combines root-cause
+classification, active diagnostic action selection, retrieval-augmented language
+models, and learned policies that invoke retrieval only when its expected value
+justifies the added latency and risk of distraction.
 
-## What is implemented
+The project asks two practical questions:
 
-- 32 curated base scenarios covering eight balanced root-cause categories
-- 384 deterministic incidents with twelve paired robustness variants per scenario
-- Explicit separation between public evidence, labels, and simulator-only outcomes
-- Opaque incident and scenario identifiers
-- Uniform ten-action catalog so action availability cannot reveal the label
-- Four stratified scenario-group folds with every label represented in every fold
-- Majority, rules, native TF-IDF/logistic regression, and nearest-neighbor baselines
-- Scenario-deduplicated retrieval with Precision@K, Recall@K, and MRR
-- Budget-aware simulator and six offline action-selection policies
-- Estimated information gain and cost-adjusted expected information gain
-- Provider-neutral instruction-only and RAG LLM classifiers and action policies
-- Local Ollama adapter with JSON validation, prompt versioning, caching, and audits
-- Paired RAG help/harm and retrieval-versus-utilization failure analysis
-- Leakage-controlled retrieval experiments with Gold, hard, mixed, and random contexts
-- Four-fold cross-fitted confidence, retrieval-quality, and learned Selective RAG gates
-- Scenario-level bootstrap intervals, paired tests, and generated Markdown/LaTeX/SVG reports
-- Reproducible experiment manifests, predictions, metrics, robustness tables,
-  diagnostic traces, confusion matrices, and SVG probability traces
+1. Which observation should a diagnostician request next when actions have different
+   costs and the root cause is uncertain?
+2. When should an LLM receive retrieved examples—and when is retrieval more likely to
+   distract it than help it?
 
-The offline implementation has no required third-party runtime dependency.
-Sentence-transformer retrieval remains an optional adapter.
+> **Evaluation grain.** The benchmark contains **32 independent synthetic causal
+> scenarios** across eight root-cause classes. Each scenario generates 12 paired
+> robustness variants, yielding **384 correlated incident variants** per condition.
+> Statistical intervals therefore resample scenarios, not individual variants.
+
+## Findings at a glance
+
+| Finding | Result | Evidence boundary |
+| --- | --- | --- |
+| Selective RAG preserves 9B accuracy at lower cost | Learned gate: **0.794 accuracy**, 34.4% RAG invocation, 2.703s estimated sequential latency; Always RAG: 0.792, 100%, 4.050s | The +0.003 accuracy difference is **not statistically resolved**: scenario 95% CI [-0.021, +0.023] |
+| Selective RAG helps the smaller model | 2B confidence gate: **0.456 accuracy** vs. 0.401 for Never RAG, with 28.4% RAG invocation | Difference +0.055; scenario 95% CI [+0.016, +0.107] |
+| Retrieval quality matters | On 32 clean cases, Gold-only context raises 2B accuracy from 0.438 to 0.688; Gold + hard distractor lowers it to 0.281 | Gold is a same-label relevance proxy, not human annotation |
+| Calibrated evidence updates improve active diagnosis | Rule-based actions with the Bayesian updater reach **0.906 final accuracy** at 3.25 average cost and +0.983 entropy reduction | 32 held-out scenarios; several policy accuracy differences remain uncertain |
+| Artifacts are independently checkable | **1,040 saved-result and artifact checks, 0 failures** | Canonical offline run `20260828T214559Z_10474df3d2` |
+
+![Active diagnosis pipeline](output/presentation/figures/figure-1-active-diagnosis-pipeline.svg)
+
+## Problem formulation
+
+Given incident evidence \(x\), FaultLens maintains a belief over eight root-cause
+classes. At each step, a policy may stop and predict or choose a diagnostic action
+\(a\) with cost \(c(a)\). The action reveals an outcome that updates the belief; the
+episode is constrained by a four-action, eight-cost-unit budget.
+
+Retrieval introduces a second decision. For an LLM prediction, a gate chooses between
+instruction-only inference and RAG using cross-fitted signals such as initial model
+confidence, retrieval quality, and interaction features. The goal is not to maximize
+retrieval frequency, but to trade off diagnostic value, harmful context switches,
+model calls, and latency.
+
+## System and methodology
+
+```text
+incident evidence
+      │
+      ├──► leakage-safe classifier ──► root-cause belief
+      │                                      │
+      │                                      ├──► cost-aware action policy
+      │                                      │       └──► observed outcome ──► Bayesian update
+      │                                      │
+      │                                      └──► stop and diagnose
+      │
+      └──► instruction-only LLM ──► Selective RAG gate
+                                          ├── skip retrieval
+                                          └── retrieve training-only examples ──► RAG LLM
+```
+
+The research stack includes:
+
+- leakage-safe public, label, and simulator-only data surfaces;
+- four stratified scenario-group folds with every causal scenario confined to one
+  held-out fold;
+- rule, TF-IDF/logistic-regression, nearest-neighbor, and frozen Qwen baselines;
+- six budget-aware action policies, including expected information gain and
+  cost-adjusted expected information gain;
+- a validation-calibrated Bayesian outcome-code belief updater;
+- controlled Gold, hard, mixed, random, and natural retrieval conditions;
+- grouped, four-fold cross-fitted Selective RAG gates; and
+- scenario bootstrap intervals, paired comparisons, output validation, prompt
+  provenance, caching, and saved diagnostic traces.
+
+## Controlled retrieval: help, harm, and distractors
+
+![Controlled retrieval experiment](output/presentation/figures/figure-5-controlled-retrieval-help-harm.svg)
+
+The controlled 32-scenario study separates evidence relevance from the presence of
+retrieval itself. Qwen 2B is particularly fragile: Gold-only context improves
+accuracy by +0.250 (95% CI [+0.094, +0.438]), while Gold mixed with a hard distractor
+changes accuracy by -0.156 (95% CI [-0.281, -0.031]). Qwen 9B is more robust, reaching
+0.906 with Gold-only context and 0.719 with hard-only context.
+
+A blinded automated audit covers all 132 unique Natural Top-3, Gold-only, and
+hard-only query–demonstration pairs. Two isolated LLM judges reach 0.780 raw agreement
+and 0.832 quadratic weighted kappa before adjudication. Natural Top-3 pairs are judged
+useful 43.8% of the time and potentially misleading 22.9% of the time. These are
+automated diagnostic judgments, not human relevance labels.
+
+## Selective RAG: accuracy–cost trade-off
+
+![Selective RAG trade-off](output/presentation/figures/figure-6-selective-rag-tradeoff.svg)
+
+| Model and policy | Accuracy | Macro F1 | RAG rate | Harmed switches | Mean calls | Estimated sequential latency |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qwen 2B, Never RAG | 0.401 | 0.353 | 0.000 | 0 | 1.000 | 1.027s |
+| Qwen 2B, Always RAG | 0.411 | 0.405 | 1.000 | 45 | 2.000 | 2.066s |
+| Qwen 2B, Confidence gate | **0.456** | 0.426 | **0.284** | **3** | 1.284 | **1.328s** |
+| Qwen 9B, Never RAG | 0.677 | 0.667 | 0.000 | 0 | 1.000 | 2.001s |
+| Qwen 9B, Always RAG | 0.792 | 0.792 | 1.000 | 14 | 2.000 | 4.050s |
+| Qwen 9B, Learned gate | **0.794** | **0.796** | **0.344** | **6** | 1.344 | **2.703s** |
+
+Latency is reconstructed from saved per-call timings and assumes sequential execution:
+the instruction-only call occurs first, followed by a RAG call only when the gate
+invokes it. It is an estimated, hardware-dependent systems measure—not wall-clock
+latency for a parallel or production deployment.
+
+## Cost-aware diagnostic policies
+
+![Diagnostic action-selection costs](output/presentation/figures/figure-3-average-diagnostic-cost.svg)
+
+The active loop exposes ten label-independent diagnostic actions with different
+costs. A legacy updater appended observations to incident text and repeatedly ran a
+normalized TF-IDF classifier; this diluted the initial evidence and increased entropy.
+The calibrated updater instead learns training-only outcome likelihoods, selects
+smoothing and update strength on validation transitions, and applies Bayes' rule only
+after an action reveals its outcome category.
+
+With the corrected updater, all six policies reduce entropy on average (+0.628 to
++0.983). Rule-based, fixed-order, and cheapest-first policies each reach 0.906 final
+accuracy at average costs of 3.25, 3.88, and 3.81. The broad supported conclusion is
+improved probability quality, entropy behavior, and cost—not a universal
+statistically significant accuracy gain for every policy.
+
+## Experimental rigor
+
+- **No scenario leakage:** retrieval and model fitting use training scenarios only;
+  calibration uses validation scenarios; final metrics use untouched held-out groups.
+- **Private evaluation surfaces:** public incident evidence is separated from labels
+  and simulator-only oracle outcomes.
+- **Paired robustness design:** each causal scenario produces the same 12 deterministic
+  variants, but the 384 rows are never treated as independent samples.
+- **Failure-aware LLM evaluation:** invalid outputs count as incorrect and are recorded
+  rather than silently replaced.
+- **Cross-fitted policies:** deployable Selective RAG thresholds and learned weights are
+  fit on three folds and applied to the fourth; the Oracle gate is reported only as an
+  unattainable upper bound.
+- **Reproducible artifacts:** manifests, predictions, metrics, prompts, validation
+  receipts, uncertainty tables, traces, figures, and report sources are committed.
 
 ## Quick start
 
-Run the tests:
+FaultLens requires Python 3.10 or newer. The offline implementation has no required
+third-party runtime dependency; `pytest` is the only development extra.
 
 ```bash
+git clone https://github.com/lalalastella/FaultLens.git
+cd FaultLens
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python3 -m pip install -e '.[dev]'
 pytest -q
 ```
 
-Regenerate the dataset:
+Regenerate and audit the dataset, then run the offline experiment suite:
 
 ```bash
 python3 scripts/generate_dataset.py --seed 175 --variants 12
-```
-
-Run the full offline experiment suite:
-
-```bash
-python3 scripts/run_experiments.py --seed 175 --epochs 60
-```
-
-The command writes a versioned run under `output/experiments/` containing
-four-fold classification, retrieval, robustness, and active-diagnosis results.
-
-Audit the generated dataset and independently recompute a saved run before
-reporting results:
-
-```bash
 python3 scripts/audit_dataset.py
+python3 scripts/run_experiments.py --seed 175 --epochs 60
 python3 scripts/validate_experiment.py output/experiments/YOUR_RUN_ID
 ```
 
-Build the canonical JSON report artifact and its reproducible SQLite source snapshot.
-Do not use the committed portable HTML report as the `--output` target:
-
-```bash
-python3 scripts/build_experiment_report.py output/experiments/YOUR_RUN_ID \
-  --output output/reports/offline-validation/artifact-YOUR_RUN_ID.json
-```
-
-The original validated portable HTML report, including its three charts, tables,
-styles, and source provenance, is preserved at
-`output/reports/offline-validation/report.html`. B0 is reported separately in the
-new canonical run, [B0 results](docs/b0-active-updater-results.md), and the updated
-project-status report so the original report is not destructively regenerated.
-
-## Validated results
-
-### Offline prototype and calibrated active diagnosis
-
-The original run `20260814T170401Z_fd72c8094b` establishes the classification,
-retrieval, robustness, and legacy active-policy baselines. Manual rules
-reach 0.590 mean macro F1, while TF-IDF/logistic regression reaches 0.583 with
-substantially lower fold variation.
-
-B0 identifies a defect in the legacy text-reclassification updater: repeated
-observation appends dilute the initial TF-IDF evidence, and the classifier is
-trained on only single-observation states but evaluated on multi-observation
-states. The corrected canonical run `20260828T214559Z_10474df3d2` uses a
-train-only Bayesian outcome model whose smoothing and update strength are selected
-on validation transitions. All six policies now reduce entropy on average
-(+0.628 to +0.983). Rule-based, fixed-order, and cheapest-first each reach 0.906
-final accuracy at average costs 3.25, 3.88, and 3.81, respectively. Paired
-scenario intervals support the probability-quality and cost correction broadly;
-only some accuracy differences are statistically resolved at 32 scenarios.
-
-The independent validator recomputed 1,040 saved-result and artifact checks with
-zero failures. These are synthetic results from 32 independent causal scenarios;
-the 384 generated variants are correlated.
-
-### Selective RAG research expansion
-
-The completed A0-A6 expansion studies when retrieved evidence helps or harms an LLM
-diagnostician and whether a gate can invoke RAG only when its expected value exceeds
-its distraction and inference cost.
-
-Controlled experiments on the 32 clean held-out scenarios show that Qwen 2B is much
-more vulnerable to distracting context than Qwen 9B. Gold-only context raises 2B
-accuracy from 0.438 to 0.688, while Gold mixed with a hard distractor lowers it to
-0.281. Qwen 9B reaches 0.906 with Gold-only context and remains at 0.719 with hard
-distractors alone.
-
-On the full 384-incident paired evaluation, grouped four-fold Selective RAG produces:
-
-| Model and policy | Accuracy | Macro F1 | RAG invocation | Harmed switches | Estimated sequential latency |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Qwen 2B, Always RAG | 0.411 | 0.405 | 1.000 | 45 | 2.066s |
-| Qwen 2B, Confidence gate | 0.456 | 0.426 | 0.284 | 3 | 1.328s |
-| Qwen 9B, Always RAG | 0.792 | 0.792 | 1.000 | 14 | 4.050s |
-| Qwen 9B, Learned gate | 0.794 | 0.796 | 0.344 | 6 | 2.703s |
-
-Scenario bootstrap supports the 2B Confidence gate over Never RAG (+0.055, 95% CI
-[+0.016, +0.107]) and the 9B Learned gate over Never RAG (+0.117, 95% CI
-[+0.029, +0.219]). The 9B Learned-versus-Always difference is not statistically
-resolved (+0.003, 95% CI [-0.021, +0.023]); the defensible result is preservation of
-Always-RAG accuracy with fewer retrieval calls, harmful switches, and lower latency.
-
-C1-A adds a blinded automated relevance audit over all 132 unique Natural Top-3,
-Gold-only, and hard-only query-demonstration pairs from the 32 clean scenarios. Two
-isolated LLM judges reach 0.780 raw agreement and 0.832 quadratic weighted kappa
-before adjudication. The same-label Gold proxy is judged useful for 64/64 pairs;
-Natural Top-3 is only 43.8% useful and 22.9% potentially misleading. These are
-automated diagnostic judgments, not human relevance labels.
-
-Regenerate the committed expansion analyses without new diagnostic LLM calls:
+Regenerate the committed research analyses without making new diagnostic LLM calls:
 
 ```bash
 python3 scripts/analyze_controlled_rag.py
@@ -141,147 +174,68 @@ python3 scripts/run_c1a_relevance_audit.py analyze
 python3 scripts/run_b0_updater_audit.py
 ```
 
-See the [A4 controlled results](docs/a4-controlled-results.md),
-[A5 Selective RAG results](docs/a5-selective-rag-results.md), and
-[A6 statistical analysis](docs/a6-statistical-results.md),
-[C1-A relevance audit](output/research/phase-5-relevance-audit/report.md), and
-[B0 active-updater results](docs/b0-active-updater-results.md). The complete research
-protocol and execution record are in [docs/research-expansion-plan.md](docs/research-expansion-plan.md).
-
-To run the actual sentence-embedding baseline, install `sentence-transformers`
-in your environment and execute:
+For local frozen-model experiments, install [Ollama](https://ollama.com/) and use the
+platform launchers:
 
 ```bash
-python3 scripts/run_embedding_experiment.py --model all-MiniLM-L6-v2
-```
-
-## Local LLM and RAG experiments
-
-No LLM training or fine-tuning is required. The launchers use the same frozen
-`qwen3.5:2b` weights with and without training-only RAG, and automatically pull the
-model if it is not installed.
-
-Windows:
-
-```powershell
-run_qwen2b.bat smoke
-run_qwen2b.bat full
-run_qwen9b.bat full
-```
-
-macOS/Linux:
-
-```bash
-chmod +x run_qwen2b.sh
 ./run_qwen2b.sh smoke
 ./run_qwen2b.sh full
 ./run_qwen9b.sh full
 ```
 
-`smoke` runs eight clean cases on fold 0 with zero-tolerance error handling.
-`full` runs all 32 scenarios and all twelve variants across four folds: 384
-held-out cases per condition and 768 LLM calls. Full mode records occasional
-per-case failures and continues; add `--strict-full` for zero-tolerance behavior.
-Both launchers default to `full` when no mode is supplied.
+Windows equivalents are `run_qwen2b.bat` and `run_qwen9b.bat`. Full mode evaluates
+all 32 scenarios and 12 variants across four folds: 384 held-out cases per condition
+and 768 LLM calls for an instruction/RAG pair. The optional sentence-embedding
+baseline requires `sentence-transformers`; run
+`python3 scripts/run_embedding_experiment.py --model all-MiniLM-L6-v2`.
 
-Results now use descriptive folders. A complete launch is grouped as one logical
-session, while smoke tests and manually launched single folds remain standalone:
+## Research contributions and provenance
 
-```text
-output/llm-experiments/
-├── full_run_qwen3.5-2b_<timestamp>/
-│   ├── session-manifest.json
-│   ├── aggregate-summary.md
-│   ├── aggregate-summary.json
-│   ├── fold_0/
-│   ├── fold_1/
-│   ├── fold_2/
-│   └── fold_3/
-├── smoke_fold_0_qwen3.5-2b_<timestamp>/
-└── independent_fold_3_qwen3.5-2b_<timestamp>/
-```
+This repository records two stages of work:
 
-The session manifest says `running`, `failed`, or `complete`, so a partial
-four-fold launch cannot be mistaken for a complete result. `aggregate-summary.md`
-contains the presentation-ready overall and per-fold instruction-vs-RAG table.
+- **Original collaborative project — Stella (Yuxuan) Jiang and Bingxi Jiang:** the
+  initial benchmark, active-diagnosis system, baseline classifiers and policies,
+  simulator, LLM/RAG integration, tests, and course reports. Bingxi Jiang contributed
+  testing, LLM experiment integration, bug fixes, and Qwen 9B experiment execution.
+- **Research expansion led by Stella Jiang:** reliability analysis; controlled
+  retrieval and distractor experiments; deterministic context construction; Selective
+  RAG design and grouped cross-fitted evaluation; scenario-aware statistical analysis;
+  blinded automated relevance audit; and the calibrated Bayesian diagnostic belief
+  updater. Stella also designed the core repository architecture and reproducibility
+  workflow and consolidated the final research artifacts.
 
-The equivalent manual smoke command is:
+The attribution above follows the preserved Git history and the recorded
+[research-expansion plan](docs/research-expansion-plan.md). Historical reports and
+all original commits remain intact.
 
-```bash
-ollama pull qwen3.5:2b
-python3 scripts/run_llm_experiments.py --model qwen3.5:2b --limit 8 --strict
-```
+## Limitations
 
-`--limit 8` now selects one clean held-out case per label rather than the first
-eight shuffled rows. `--strict` exits non-zero if any prediction uses the explicit
-uniform fallback. Calls save predictions, metrics, execution summaries, and
-per-call audits.
+- The benchmark is synthetic and has only 32 independent causal scenarios (four per
+  class); generalization to production incidents is untested.
+- The 384 variants increase robustness coverage, not independent sample size.
+- Gold retrieval is a same-label proxy, and the relevance audit uses automated judges
+  rather than human experts.
+- Local frozen Qwen models, prompts, hardware, and retrieval corpus constrain the
+  findings; sequential latency is reconstructed from saved local calls.
+- Selective RAG gates are cross-fitted on this benchmark and need external validation.
+- Oracle policies use outcome truth and are analysis-only upper bounds.
 
-For an 8 GB Mac, `qwen3.5:2b` with the 4096-context and 512-generation defaults is
-the tested low-memory choice. On the Windows/NVIDIA development machine, the full
-`qwen3.5:9b + RAG` run reaches 0.792 accuracy and 0.780 macro F1, exceeding the
-TF-IDF baseline at 0.630 and 0.583. Its 6.6 GB model file leaves too little
-headroom for a reliable 8 GB Mac demo. See the generated
-[full model comparison](output/reports/llm-model-comparison/report.md).
+## Repository guide
 
-## Leakage boundary
-
-Generated artifacts use three distinct surfaces:
-
-- `data/generated/*.json`: public evidence only
-- `data/generated/private/labels.json`: evaluation labels
-- `data/generated/private/oracle.json`: future action outcomes and perturbation
-  annotations used only by the simulator and audit code
-
-The feature builder in `src/features.py` omits identifiers and never receives a
-label or oracle object. Historical labels and successful actions enter only the
-trusted retrieval context after the retriever has been fit on training scenarios.
-
-## Main modules
-
-| Module | Responsibility |
+| Path | Purpose |
 | --- | --- |
-| `src/models.py` | Public/private contracts and result schemas |
-| `src/generator.py` | Paired deterministic robustness variants |
-| `src/dataset.py` | Stratified group folds and artifact export |
-| `src/features.py` | Leakage-safe text and structured features |
-| `src/classifiers.py` | Majority, rules, and TF-IDF/logistic regression |
-| `src/retrieval.py` | Deduplicated retrieval and nearest neighbors |
-| `src/simulator.py` | Budget-aware diagnostic episodes |
-| `src/policies.py` | Random, fixed, cheapest, rules, EIG, and EIG/cost |
-| `src/llm.py` | Validated instruction, RAG, and LLM action adapters |
-| `src/controlled_retrieval.py` | Deterministic controlled-context construction and audit |
-| `src/controlled_analysis.py` | Failure-aware controlled RAG comparison |
-| `src/selective_rag.py` | Grouped cross-fitted Selective RAG gates and evaluation |
-| `src/statistical_analysis.py` | Scenario bootstrap, fold summaries, and paired tests |
-| `src/experiments.py` | Reproducible evaluation and artifact orchestration |
-| `src/experiment_validation.py` | Independent recomputation and artifact validation |
-| `src/quality.py` | Dataset grain, balance, duplicate, and leakage audits |
+| [`src/`](src) | Dataset, classifiers, retrieval, simulator, policies, belief updates, Selective RAG, and statistics |
+| [`tests/`](tests) | Unit and artifact-validation tests |
+| [`scripts/`](scripts) | Dataset, experiment, analysis, validation, and report entry points |
+| [`data/`](data) | Base scenarios plus separated public/private generated artifacts |
+| [`output/research/`](output/research) | Controlled retrieval, Selective RAG, statistical, relevance-audit, and updater results |
+| [`output/experiments/`](output/experiments) | Versioned offline experiment runs and traces |
+| [`docs/research-protocol.md`](docs/research-protocol.md) | Leakage boundaries, estimands, and statistical protocol |
+| [`docs/dataset.md`](docs/dataset.md) | Dataset card and scenario/variant distinction |
+| [`output/pdf/Project_Final_Report_Group8.pdf`](output/pdf/Project_Final_Report_Group8.pdf) | Preserved original collaborative report |
 
-## Documentation
-
-- [Product requirements](docs/prd.md)
-- [Technical specification](docs/spec.md)
-- [Dataset card](docs/dataset.md)
-- [Experiment guide](docs/experiments.md)
-- [Qwen 3.5 2B four-fold LLM/RAG analysis](docs/llm-four-fold-analysis.md)
-- [Research expansion protocol](docs/research-protocol.md)
-- [Research expansion execution plan](docs/research-expansion-plan.md)
-- [Controlled retrieval results](docs/a4-controlled-results.md)
-- [Selective RAG results](docs/a5-selective-rag-results.md)
-- [Scenario-aware statistical results](docs/a6-statistical-results.md)
-- [C1-A automated relevance-audit protocol](docs/c1a-automated-relevance-audit.md)
-- [C1-A judge prompt record](docs/c1a-judge-prompts.md)
-- [Development plan](docs/development-plan.md)
-- [Project Final Report PDF](output/pdf/Project_Final_Report_Group8.pdf)
-- [Project Final Report generator](scripts/build_final_report.py)
-- [Project Progress Report PDF](output/pdf/Project_Progress_Report_Group8.pdf)
-- [Project Progress Report source](docs/project-status-report.md)
-- [Presentation outline](docs/presentation-outline.md)
-- [Video demonstration and recording guide](docs/video-demo-guide.md)
-
-## Interpretation caveat
-
-The 384 rows derive from only 32 independent causal scenarios. Report both
-incident-level and scenario-level results, use the four grouped folds, and do not
-treat generated variants as 384 independent real-world incidents.
+Detailed results: [controlled retrieval](docs/a4-controlled-results.md) ·
+[Selective RAG](docs/a5-selective-rag-results.md) ·
+[scenario-aware statistics](docs/a6-statistical-results.md) ·
+[calibrated updater](docs/b0-active-updater-results.md) ·
+[automated relevance audit](output/research/phase-5-relevance-audit/report.md)
